@@ -27,6 +27,7 @@ ignition/deployments/yield-v2/
 # Local deployment records (keep the stable Base manifest reviewable)
 /deployments/*
 !/deployments/base.json
+!/deployments/bsc.json
 /.vscode
 yarn-error.log
 eth-sdk/abis/*

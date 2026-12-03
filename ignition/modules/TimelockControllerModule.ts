@@ -1,4 +1,5 @@
 import { buildModule } from "@nomicfoundation/hardhat-ignition/modules";
+import { envNumber, envString } from "./deployHelpers";
 
 /**
  * Shared TimelockController deployment.
@@ -27,14 +28,14 @@ const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const TWO_DAYS = 2 * 24 * 60 * 60;
 
 export default buildModule("TimelockControllerModule", (m) => {
-    const admin = m.getParameter<string>(
-        "admin",
-        process.env.TIMELOCK_ADMIN ?? process.env.ADMIN_ADDRESS ?? "",
-    );
-    const delay = m.getParameter<number>(
-        "delay",
-        Number(process.env.TIMELOCK_DELAY ?? TWO_DAYS),
-    );
+    // envString / envNumber treat a blank `X=` line as unset, so an empty
+    // TIMELOCK_DELAY falls back to two days instead of becoming Number("") = 0.
+    const delayValue = envNumber(TWO_DAYS, "TIMELOCK_DELAY");
+    if (!Number.isInteger(delayValue) || delayValue <= 0) {
+        throw new Error(`TimelockControllerModule: TIMELOCK_DELAY must be a positive integer, got "${delayValue}"`);
+    }
+    const admin = m.getParameter<string>("admin", envString("TIMELOCK_ADMIN", "ADMIN_ADDRESS"));
+    const delay = m.getParameter<number>("delay", delayValue);
 
     const timelock = m.contract("TimelockController", [
         delay,
