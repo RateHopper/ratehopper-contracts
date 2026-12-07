@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { ethers, ignition } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import {
     BSC_ETH_ADDRESS,
     BSC_LP_FEE_TIER,
@@ -349,6 +349,9 @@ describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory 
 
     it("cannot open when the handler is built with Pancake's own factory (slot0 decode)", async function () {
         await loadFixture(deployStack);
+        // Anchor mining to the restored fixture after the preceding slow fork test.
+        // The constructor still checks the real TWAP at this fork timestamp.
+        await time.setNextBlockTimestamp((await time.latest()) + 1);
         const [admin, operator, treasury, pauser, owner] = await ethers.getSigners();
         const registry = await (await ethers.getContractFactory("MockRegistry")).deploy();
         await registry.setOperator(operator.address);
