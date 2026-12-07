@@ -1,0 +1,16 @@
+{
+  "chainId": 56,
+  "network": "bsc",
+  "contracts": {
+    "TimelockControllerModule#TimelockController": "0x4B69e0877F5f7dA884500F31098Ca3b1c814Ada3",
+    "BscRegistry#ProtocolRegistry": "0x40Ac01e05ce961ab56403FA280147c02DBc6Faa6",
+    "BscCore#AaveV3DebtHandler": "0x4895E3F1edF3CA32333d8A168fFa280B79C86613",
+    "BscCore#SafeDebtManager": "0x6A0FcE0210D355E765A1EeA3f17AeE32Bda51150",
+    "BscCore#LeveragedPosition": "0x1A019e6Ab222032CE55c972af69533FDf4cC4d99",
+    "BscCore#SafeExecTransactionWrapper": "0xa33349623621868b73619b9f0e245d62BE4d4444",
+    "BscYieldManager#UniV3YieldHandler": "0x76f5fC5c5107CcFb5d6b7150731aFfAe6B024682",
+    "BscYieldManager#SafeYieldManager": "0x9476Da2F8782f67Dd49e831c6A69beD0D596cF78",
+    "BscAgentIdRegistry#AgentIdRegistry": "0x2Fd64DAa9655572Eeed07AB930F32Ebe5491dC4d",
+    "BscLpModuleSetup#LpModuleSetup": "0xfedA4687592406aDC055de01dEeD377650e6B400"
+  }
+}
