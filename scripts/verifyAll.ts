@@ -110,7 +110,7 @@ async function main() {
     const journalFile = path.join(deploymentDir, "journal.jsonl");
 
     if (!fs.existsSync(addressesFile)) {
-        throw new Error(`No deployment found at ${addressesFile}. Deploy first with: yarn deploy:1_core`);
+        throw new Error(`No Ignition deployment found at ${addressesFile}`);
     }
 
     const addresses: Record<string, string> = JSON.parse(fs.readFileSync(addressesFile, "utf-8"));
@@ -180,11 +180,10 @@ async function main() {
     console.log(
         `\nVerification complete: ${verified} newly verified, ${alreadyVerified} already verified, ${failed} failed`,
     );
+    if (failed > 0) process.exitCode = 1;
 }
 
-main()
-    .then(() => process.exit(0))
-    .catch((error) => {
-        console.error(error);
-        process.exit(1);
-    });
+main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});

@@ -19,13 +19,16 @@ const SAFE_ABI = [
 
 /// Deploys a real Safe proxy (v1.4.1 L2 singleton, CompatibilityFallbackHandler)
 /// on the fork with `owner` as its sole owner at threshold 1.
-export async function deployRealSafe(owner: HardhatEthersSigner): Promise<string> {
+export async function deployRealSafe(
+    owner: HardhatEthersSigner,
+    setup?: { target: string; data: string },
+): Promise<string> {
     const factory = new ethers.Contract(SAFE_PROXY_FACTORY_ADDRESS, FACTORY_ABI, owner);
     const initializer = new ethers.Interface(SAFE_ABI).encodeFunctionData("setup", [
         [owner.address],
         1,
-        ethers.ZeroAddress,
-        "0x",
+        setup?.target ?? ethers.ZeroAddress,
+        setup?.data ?? "0x",
         COMPATIBILITY_FALLBACK_HANDLER_ADDRESS,
         ethers.ZeroAddress,
         0,

@@ -1,4 +1,4 @@
-const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
+import { isAddress, ZeroAddress } from "ethers";
 
 // Read the first NON-EMPTY env var in priority order (module-specific
 // override first, then the shared name). An empty value (X=) counts as
@@ -26,9 +26,9 @@ export function envBigInt(defaultValue: bigint, ...names: string[]): bigint {
 // error deep in execution when a required constructor address is blank/missing.
 export function makeRequireAddress(moduleName: string) {
     return function requireAddress(label: string, value: string): void {
-        if (!ADDRESS_RE.test(value)) {
+        if (!isAddress(value) || value === ZeroAddress) {
             throw new Error(
-                `${moduleName}: ${label} must be a valid address but got "${value}". ` +
+                `${moduleName}: ${label} must be a valid nonzero address but got "${value}". ` +
                     "Set the corresponding env var in your .env before deploying.",
             );
         }

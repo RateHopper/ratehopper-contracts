@@ -1,8 +1,10 @@
 import { expect } from "chai";
 import { ethers, ignition } from "hardhat";
+import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import {
     BSC_ETH_ADDRESS,
     BSC_LP_FEE_TIER,
+    BSC_LP_OPERATOR_ROLE_KEY,
     BSC_PANCAKE_ETH_USDT_100_POOL,
     BSC_PANCAKE_SMART_ROUTER_ADDRESS,
     BSC_PANCAKE_V3_FACTORY_ADDRESS,
@@ -13,6 +15,7 @@ import {
     BSC_TWAP_WINDOW,
     BSC_USDT_ADDRESS,
     BSC_WBNB_ADDRESS,
+    BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS,
 } from "../../contractAddresses.bsc";
 import { YieldProtocol, encodeUniV3PoolParam } from "../../contractAddresses";
 import { ZERO_LEG, dealToken, leg } from "../helpers/utils";
@@ -20,6 +23,7 @@ import { deployRealSafe, enableModuleOnSafe } from "../helpers/deployRealSafe";
 import {
     ERC20_ABI,
     PANCAKE_POOL_ABI,
+    deployBscLpSafe,
     encodeMultiSend,
     ethToUsdt,
     execViaWrapper,
@@ -56,7 +60,7 @@ async function tradeOnPancake(tokenIn: string, tokenOut: string, amountIn: bigin
 describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory handler", function () {
     this.timeout(600_000);
 
-    beforeEach(async function () {
+    before(async function () {
         await resetToBscFork();
     });
 
@@ -76,11 +80,46 @@ describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory 
         const { safeYieldManager, uniV3YieldHandler } = await ignition.deploy(BscYieldManagerModule);
         const manager = await ethers.getContractAt("SafeYieldManager", await safeYieldManager.getAddress());
 
-        const safeAddress = await deployRealSafe(owner);
-        await enableModuleOnSafe(safeAddress, owner, await manager.getAddress());
+        const safeAddress = await deployBscLpSafe(owner, [await manager.getAddress()]);
         const wrapper = await (await ethers.getContractFactory("SafeExecTransactionWrapper")).deploy();
         return { owner, operator, manager, handler: uniV3YieldHandler, safeAddress, wrapper };
     }
+
+    it("provisions the LP Safe with the patched Zodiac proxy and an empty operator role", async function () {
+        const { owner, operator, manager, safeAddress } = await loadFixture(deployStack);
+        const safe = await ethers.getContractAt("ISafe", safeAddress);
+        const [modules] = await safe.getModulesPaginated(
+            ethers.getAddress("0x0000000000000000000000000000000000000001"),
+            10,
+        );
+        expect(modules).to.have.length(2);
+        expect(modules).to.include(await manager.getAddress());
+        expect(await safe.getOwners()).to.deep.equal([owner.address]);
+        expect(await safe.getThreshold()).to.equal(1);
+
+        const [rolesAddress] = modules;
+        const roles = new ethers.Contract(
+            rolesAddress,
+            [
+                "function owner() view returns (address)",
+                "function avatar() view returns (address)",
+                "function target() view returns (address)",
+                "function defaultRoles(address) view returns (bytes32)",
+                "function execTransactionFromModule(address,uint256,bytes,uint8) returns (bool)",
+            ],
+            operator,
+        );
+        const proxyCode = await ethers.provider.getCode(rolesAddress);
+        expect(proxyCode).to.equal(
+            `0x363d3d373d3d3d363d73${BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS.slice(2).toLowerCase()}5af43d82803e903d91602b57fd5bf3`,
+        );
+        expect(await roles.owner()).to.equal(safeAddress);
+        expect(await roles.avatar()).to.equal(safeAddress);
+        expect(await roles.getFunction("target")()).to.equal(safeAddress);
+        expect(await roles.defaultRoles(operator.address)).to.equal(BSC_LP_OPERATOR_ROLE_KEY);
+        const harmlessCall = safe.interface.encodeFunctionData("getThreshold");
+        await expect(roles.execTransactionFromModule.staticCall(safeAddress, 0, harmlessCall, 0)).to.be.reverted;
+    });
 
     /// Funds the Safe with `input` USDT and opens ±500 ticks around the Pancake spot.
     async function openOnPancake(stack: Awaited<ReturnType<typeof deployStack>>, input: bigint) {
@@ -117,14 +156,14 @@ describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory 
     }
 
     it("deploys with zero fees and the single Pancake ETH/USDT pool param", async function () {
-        const { manager } = await deployStack();
+        const { manager } = await loadFixture(deployStack);
         const config = await ethers.getContractAt("SafeYieldManager", await manager.getAddress());
         expect(await config.USDC()).to.equal(BSC_USDT_ADDRESS);
         expect(await config.WETH()).to.equal(BSC_WBNB_ADDRESS);
     });
 
     it("opens, collects and closes a real position on the Pancake pool; the owner withdraws through the wrapper", async function () {
-        const { owner, operator, manager, safeAddress, wrapper } = await deployStack();
+        const { owner, operator, manager, safeAddress, wrapper } = await loadFixture(deployStack);
         const usdt = new ethers.Contract(BSC_USDT_ADDRESS, ERC20_ABI, ethers.provider);
         const eth = new ethers.Contract(BSC_ETH_ADDRESS, ERC20_ABI, ethers.provider);
         const pancakePool = new ethers.Contract(BSC_PANCAKE_ETH_USDT_100_POOL, PANCAKE_POOL_ABI, ethers.provider);
@@ -231,7 +270,7 @@ describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory 
     });
 
     it("swaps collected ETH fees to USDT on collect", async function () {
-        const stack = await deployStack();
+        const stack = await loadFixture(deployStack);
         const { operator, manager, safeAddress } = stack;
         const { tokenId, deadline } = await openOnPancake(stack, ethers.parseUnits("100", 18));
 
@@ -267,7 +306,7 @@ describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory 
     });
 
     it("refuses a close swap at a manipulated Pancake price; the in-kind withdraw still exits", async function () {
-        const stack = await deployStack();
+        const stack = await loadFixture(deployStack);
         const { operator, manager, safeAddress } = stack;
         const { tokenId, deadline } = await openOnPancake(stack, ethers.parseUnits("100", 18));
 
@@ -309,6 +348,7 @@ describe("BSC fork: Cash LP on PancakeSwap V3 ETH/USDT through the twin-factory 
     });
 
     it("cannot open when the handler is built with Pancake's own factory (slot0 decode)", async function () {
+        await loadFixture(deployStack);
         const [admin, operator, treasury, pauser, owner] = await ethers.getSigners();
         const registry = await (await ethers.getContractFactory("MockRegistry")).deploy();
         await registry.setOperator(operator.address);

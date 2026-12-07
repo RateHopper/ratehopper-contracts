@@ -7,65 +7,49 @@ This is the BNB Smart Chain (chain id 56) deployment of the contracts behind two
 
 No Solidity in the existing contracts changes. The BSC deployment is:
 
-- **New code:** the address constants, the Ignition modules, and one small new contract, `AgentIdRegistry`.
+- **New code:** the address constants, Ignition modules, `AgentIdRegistry` and `LpModuleSetup`.
 - **Existing contracts,** configured for BSC.
 
-## Status and what is left (2026-12-03)
+## Release checklist
 
-### Done and tested
+### Fork coverage
 
-- **Fork tests.** Everything in [What gets deployed](#what-gets-deployed) deploys through its Ignition module and passes the fork tests in `test/bsc/`. They run against live BSC state: the PancakeSwap pool, Aave V3 BNB, Paraswap, and the real Agent ID contract.
-  - **Cash LP:**
-    - open, collect (with and without the fee swap) and close on the Pancake pool;
-    - the TWAP floor refuses a manipulated Pancake price, while the in-kind withdraw still exits;
-    - the owner withdraws through `SafeExecTransactionWrapper` with an EIP-712 signature, as a MultiSend batch.
-  - **Self Repay:**
-    - the owner's borrow is one signed batch through the wrapper: supply, borrow, enable SafeDebtManager, aToken approval;
-    - the operator repays from the Safe, and a stranger cannot;
-    - the operator cannot borrow, cannot sell collateral, and cannot run a debt swap once the flags are off;
-    - the operator can do the full repay and return the collateral;
-    - the owner can close through `LeveragedPosition` (flash loan + Paraswap), and the approval returns to 0.
-  - **AgentIdRegistry:** unit tests, plus a fork test with a real Agent ID holder.
-- **Deploy rehearsal.** The full mainnet sequence below was rehearsed on a local chain-56 fork:
-  - `yarn check:bsc`: 69/69 after the pauser step;
-  - bytecode check: 9/9.
-- **Bug found in the rehearsal, now fixed in `TimelockControllerModule`.** A blank `TIMELOCK_DELAY=` line used to deploy a timelock with delay 0.
+- The fork suites in `test/bsc/` exercise the Ignition modules against live BSC state.
+    - **Cash LP:**
+        - open, collect (with and without the fee swap) and close on the Pancake pool;
+        - the TWAP floor refuses a manipulated Pancake price, while the in-kind withdraw still exits;
+        - the owner withdraws through `SafeExecTransactionWrapper` with an EIP-712 signature, as a MultiSend batch.
+    - **Self Repay:**
+        - the owner's borrow is one signed batch through the wrapper: supply, borrow, enable SafeDebtManager, aToken approval;
+        - the operator repays from the Safe, and a stranger cannot;
+        - the operator cannot borrow, cannot sell collateral, and cannot run a debt swap once the flags are off;
+        - the operator can do the full repay and return the collateral;
+        - the owner can close through `LeveragedPosition` (flash loan + Paraswap), and the approval returns to 0.
+    - **AgentIdRegistry:** unit tests, plus a fork test with a real Agent ID holder.
+- **Provisioning:** Cash LP and Self Repay both create a Safe via `LpModuleSetup`, using the patched Zodiac Roles 2.1.1 mastercopy. The Self Repay owner enables the debt manager in the borrow transaction.
 
 ### What is left, in order
 
-| # | What | Who | How |
-| --- | --- | --- | --- |
-| 1 | **`LpModuleSetup.sol` source** | whoever holds it (the design names `ratehopper-contest-contract`, which most of the team cannot see) | See [LpModuleSetup below](#lpmodulesetup-not-yet-in-this-repo). Without it the backend cannot create Safes on BSC. |
-| 2 | **BSC multisig addresses** for `ADMIN_ADDRESS` / `TIMELOCK_ADMIN`, `PAUSER_ADDRESS` and `TREASURY` | Tom decides the signers | None of these exist on BSC yet. Details in [Admin roles](#admin-roles-on-bsc). The pauser of SafeDebtManager and LeveragedPosition has no setter, so it must be right at deploy. |
-| 3 | **Mainnet deploy + verification** | deployer key holder | [Deploy](#deploy), then [After deploy](#after-deploy) steps 1–3. `EXPLORER_KEY` must be an Etherscan V2 key that covers chain 56 (tested OK). |
-| 4 | **Commit `deployments/bsc.json`** and the deploy record | deployer | Written by the deploy scripts. |
-| 5 | **Hand the addresses to the BNB backend branch** in the monorepo | backend | From `deployments/bsc.json`. |
+| #   | What                                                            | Who                     | How                                                                                                      |
+| --- | --------------------------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| 1   | **Review the BSC Safe initializer**                             | contract reviewers      | See [LpModuleSetup](#lpmodulesetup) for the provenance of the BSC implementation.                        |
+| 2   | **Set the BSC governance Safes and treasury**                   | Tom decides the signers | Preflight checks the Safe addresses. `SafeDebtManager` and `LeveragedPosition` fix the pauser at deploy. |
+| 3   | **Deploy and verify on mainnet**                                | deployer key holder     | Run [Deploy](#deploy) and [After deploy](#after-deploy). `EXPLORER_KEY` must cover chain 56.             |
+| 4   | **Commit `deployments/bsc.json`** and save the Ignition journal | deployer                | `yarn deployments:sync:bsc` writes the manifest and exports the ABIs.                                    |
+| 5   | **Wire the BSC addresses into the backend**                     | backend                 | Use `deployments/bsc.json` and point Roles proxy prediction on chain 56 at the patched mastercopy.       |
 
 Open questions from the design, not blocking this repo:
 
 - **Licence.** BUSL-1.1 is source-available, not OSI open source. Is that enough for the hackathon's "open-source" rule?
 - **Self Repay repay path.** `SafeDebtManager.exit` accepts the registry operator as caller. The tests call it directly as the operator, so the Roles grant on SafeDebtManager that the design describes is not needed for the repay. Decide which path the backend uses.
 
-### LpModuleSetup (not yet in this repo)
+### LpModuleSetup
 
 `LpModuleSetup` is the helper that `Safe.setup()` delegatecalls when the backend creates a Safe. It enables the strategy modules and installs a Zodiac Roles proxy whose operator role has an empty surface.
 
-- **On Base:** deployed at `0xC211c634a59f8dE0b8569978c0cDD9504bc11214`.
-- **Constructor:** `(moduleProxyFactory, rolesMastercopy, operator, lpOperatorRoleKey)`.
-- **Function the backend calls:** `setup(address[] modules, uint256 rolesSaltNonce)`. See `SafeProvisioningService` in the monorepo, `backend/src/safe-provisioning/safe-provisioning.service.ts`.
-- **Source:** not verified on Sourcify or Blockscout, and an earlier review (2026-07-28) found it committed nowhere.
-
-What is needed:
-
-1. **The exact source.** That means the `.sol` file, its interfaces, and the compiler version and settings. Copy it unchanged into `contracts/` (e.g. `contracts/safe/LpModuleSetup.sol`). If the source cannot be found, writing a replacement is new unaudited code, which the design rules out, so that is a decision for Tom.
-2. **An Ignition module `ignition/modules/bsc/4_BscLpModuleSetup.ts`,** with these arguments:
-   - `BSC_ZODIAC_MODULE_PROXY_FACTORY_ADDRESS`;
-   - `BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS`;
-   - `BSC_SAFE_OPERATOR_ADDRESS`;
-   - `keccak256("LP_OPERATOR")`, the value of `LP_OPERATOR_ROLE_KEY` in the backend.
-
-   Add a `deploy:bsc:lp_module_setup` script beside the others, and add its checks to `scripts/checkBscDeployment.ts`.
-3. **A fork test.** Create a Safe through `SafeProxyFactory.createProxyWithNonce` with an initializer that delegatecalls `LpModuleSetup.setup([SafeYieldManager], salt)`, then run the Cash LP open and close on that Safe. In `test/bsc/` the Safes are currently created bare and the module is enabled by the owner.
+- The Base helper at `0xC211c634a59f8dE0b8569978c0cDD9504bc11214` has Solidity 0.8.28 metadata with IPFS CID `Qmcp2gg3fE6sHzA2HTgt74uZqx9TRPQzzTyLgwVfMg6PFw`. The original Solidity could not be recovered from the available repository history, source verification services or IPFS gateways.
+- [`contracts/safe/LpModuleSetup.sol`](../contracts/safe/LpModuleSetup.sol) is a compatible BSC implementation of the observed Base setup behavior. It uses the same `setup(address[] modules, uint256 rolesSaltNonce)` interface and the same `LP_OPERATOR` role key. It adds constructor checks that both Zodiac contracts have code.
+- `BscLpModuleSetup` uses the canonical BSC Module Proxy Factory and [Zodiac Roles 2.1.1](https://docs.zodiac.eco/developers/roles/deployments#mastercopy). The operator comes from the same `SAFE_OPERATOR_ADDRESS` setting as the registry. Both the helper address and patched mastercopy must be reflected in the chain-56 backend provisioning flow.
 
 ### Admin roles on BSC
 
@@ -74,7 +58,7 @@ On Base, read on-chain on 2026-12-03:
 - the admin / owner / pauser / timelock proposer is the Safe `0xc74fc973A0740Ca1ED6f8F31Ed56003A13D4F5F1` (2-of-6);
 - the treasury is the EOA `0xF05474b4B7C84682574908A34D2B49d7277276d3`.
 
-Neither exists on BSC.
+Check the addresses on BSC before reusing them. The preflight reads each configured governance Safe's owners and threshold.
 
 Options for the multisigs:
 
@@ -96,14 +80,13 @@ The treasury can be an EOA: fees are 0, and raising them goes through the timelo
 | UniV3YieldHandler | `bsc/2_BscYieldManager.ts` | **twin factory**: Pancake NPM, USDT, Pancake SmartRouter, **Uniswap** V3 BSC factory |
 | SafeYieldManager | `bsc/2_BscYieldManager.ts` | `usdc` = USDT, `weth` = WBNB (unused); protocol 0; one pool param `(ETH, USDT, 100)`; `minPoolLiquidity` 0; TWAP ref Uniswap ETH/USDT 0.05 %; fees 0 / 0, max 2000 |
 | AgentIdRegistry | `bsc/3_BscAgentIdRegistry.ts` | Agent ID `0x60b9…022f` |
+| LpModuleSetup | `bsc/4_BscLpModuleSetup.ts` | Zodiac Roles 2.1.1, Module Proxy Factory, operator and `keccak256("LP_OPERATOR")` |
 
 Not deployed on BSC:
 
 - the other debt handlers (Compound, Morpho, Fluid, Moonwell);
 - Aerodrome, Uniswap V4 and Sky savings;
 - the legacy `RatehopperUniV3Positions`.
-
-The `LpModuleSetup` Safe-setup helper comes next, as a verbatim copy of the Base source.
 
 All addresses live in [`contractAddresses.bsc.ts`](../contractAddresses.bsc.ts), apart from Base's [`contractAddresses.ts`](../contractAddresses.ts).
 
@@ -139,70 +122,79 @@ The fork test `opens, collects and closes a real position on the Pancake pool` s
 
 ## Deploy
 
-Set these in `.env`:
+Set these in the BSC checkout's `.env`. Use a fresh file so Base deployment overrides do not affect the BSC deployment.
 
 ```
 DEPLOYER_PRIVATE_KEY=...
+DEPLOYER_ADDRESS=0x...          # public deployment signer address for readback checks
 BSC_RPC_URL=...                 # optional; defaults to https://bsc-rpc.publicnode.com
 EXPLORER_KEY=...                # Etherscan V2 key; must cover chain 56 (check the plan)
 ADMIN_ADDRESS=0x...             # multisig Safe on BSC: registry admin, SafeDebtManager/LeveragedPosition owner, SafeYieldManager admin
 TIMELOCK_ADMIN=0x...            # multisig Safe on BSC: timelock proposer + executor (defaults to ADMIN_ADDRESS)
 PAUSER_ADDRESS=0x...            # multisig Safe on BSC
-TREASURY=0x...                  # multisig Safe on BSC (fees are 0, but the address must be set)
+TREASURY=0x...                  # BSC fee recipient
+TIMELOCK_DELAY=172800           # seconds; this is also the default
 # SAFE_OPERATOR_ADDRESS defaults to the KMS operator 0x82e1Ff9cc4A4b2E323177006fcE9b93703930d18
 ```
 
-Then, in order:
+Use Node 22.23.4 and install with `yarn install --immutable`. Run `yarn preflight:bsc` with the intended release environment. It checks chain ID, dependency bytecode, pool lookups, TWAP history and freshness, Aave reserves, flash-pool USDT, governance Safe configuration and deployer funding. Confirm the displayed Safe owners and threshold with the signers, and compare the flash-pool balance with the intended Self Repay position sizes. The core deploy reruns preflight before broadcasting.
+
+Run the deployment commands in order:
 
 ```
 yarn deploy:bsc:core               # timelock + registry + debt side + wrapper
 yarn deploy:bsc:yield_manager      # LP handler + SafeYieldManager (reuses the registry and timelock from the same journal)
 yarn deploy:bsc:agent_id_registry
-yarn verify:bsc                    # re-checks / submits verification for everything in the chain-56 journal
+yarn deploy:bsc:lp_module_setup
+yarn deployments:sync:bsc
 ```
 
-All three modules write to the default journal `ignition/deployments/chain-56/`. Ignition deduplicates futures by ID, so the yield module reuses the registry and timelock that the core module deployed. Each deploy script runs `scripts/syncDeploymentAddresses.js` with `CHAIN_ID=56`, which writes [`deployments/bsc.json`](../deployments). Commit that file.
+These commands use `ignition/deployments/chain-56/`. Ignition deduplicates futures by ID, so the yield module reuses the registry and timelock deployed by the core module. `yarn deployments:sync:bsc` writes `deployments/bsc.json` and exports the ABIs. Verification runs independently and can be retried against the same journal after an explorer error.
 
 **Gas estimates.** On the `bsc` network, `hardhat.config.ts` adds 20 % to every `eth_estimateGas`, because Ignition sends with the bare estimate and ignores `gasMultiplier`. `SafeYieldManager`'s constructor proves its TWAP reference answers through Uniswap's `observe`. That binary search costs slightly more or less depending on the block timestamp, so a bare estimate can run out of gas.
 
 ## After deploy
 
 1. **Turn debt swap off.** Debt swap is out of scope on BSC, and no credit delegation is ever granted. The pauser multisig sends:
-   - `SafeDebtManager.setProtocolEnabledForSwitchFrom(0 /* AAVE_V3 */, false)`
-   - `SafeDebtManager.setProtocolEnabledForSwitchTo(0 /* AAVE_V3 */, false)`
+    - `SafeDebtManager.setProtocolEnabledForSwitchFrom(0 /* AAVE_V3 */, false)`
+    - `SafeDebtManager.setProtocolEnabledForSwitchTo(0 /* AAVE_V3 */, false)`
 2. **Read back and check on-chain.** Run the check with the same `.env` used for the deploy, plus `DEPLOYER_ADDRESS`, so it can confirm the deployer kept no admin role:
 
-   ```
-   DEPLOYER_ADDRESS=0x... yarn check:bsc
-   ```
+    ```
+    DEPLOYER_ADDRESS=0x... yarn check:bsc
+    ```
 
-   It prints one PASS / FAIL line per role, link and parameter, and exits 1 on any FAIL. Among other things it checks:
+    It prints one PASS / FAIL line per role, link and parameter, and exits 1 on any FAIL. Among other things it checks:
+    - the timelock delay, proposer and executor;
+    - the registry operator, admin and whitelist;
+    - the owners, pausers and fees of SafeDebtManager and LeveragedPosition;
+    - that both debt-swap flags are off;
+    - the twin-factory wiring of the LP handler;
+    - the fees, allowed pool, liquidity floors, TWAP reference, window and minimum cardinality of SafeYieldManager;
+    - the Agent ID address in AgentIdRegistry and the factory, mastercopy, operator and role key in LpModuleSetup.
 
-   - the timelock delay, proposer and executor;
-   - the registry operator, admin and whitelist;
-   - the owners, pausers and fees of SafeDebtManager and LeveragedPosition;
-   - that both debt-swap flags are off;
-   - the twin-factory wiring of the LP handler;
-   - the fees, allowed pool, liquidity floor and TWAP reference of SafeYieldManager;
-   - the Agent ID address in AgentIdRegistry.
+    Its output is the source for the permissions page. Run it before step 1 as well: at that point only the two debt-swap flags may fail.
 
-   Its output is the source for the permissions page. Run it before step 1 as well: at that point only the two debt-swap flags may fail.
 3. **Check the code is this checkout's.** This compares the runtime bytecode of every manifest entry with this build:
 
-   ```
-   MANIFEST=deployments/bsc.json CHECK_MODE=code-only npx hardhat run scripts/checkDeployedBytecode.ts --network bsc
-   ```
-4. **Hand the addresses to the BNB backend branch** in the monorepo, from `deployments/bsc.json`.
+    ```
+    MANIFEST=deployments/bsc.json CHECK_MODE=code-only npx hardhat run scripts/checkDeployedBytecode.ts --network bsc
+    ```
+
+4. **Verify source on BscScan.** Run `yarn verify:bsc` with the same journal and confirm the summary reports zero failures. The command exits nonzero if verification fails.
+5. **Commit `deployments/bsc.json` and record the transactions.** Hand the contract addresses to the BNB backend branch in the monorepo.
 
 ### Rehearsal on a local fork
 
-The whole sequence above has been run end to end on a local fork:
+Rehearse the transaction and readback steps in a separate checkout with a local fork:
 
 - `anvil --fork-url <BSC RPC> --chain-id 56 --port 8546`, with `BSC_RPC_URL=http://127.0.0.1:8546`;
-- anvil test keys standing in for the deployer and the multisigs;
-- the deploy commands without `--verify`.
+- Anvil test keys for deployment and locally created Safes for a run through `yarn preflight:bsc`;
+- the configuration and bytecode checks with the local RPC URL.
 
-The result was 69/69 checks passing after the pauser step, and 9/9 bytecode matches. To repeat it, delete `ignition/deployments/chain-56/` and `deployments/bsc.json` afterwards. Otherwise the real deploy would find the rehearsal's journal and treat its contracts as already deployed.
+Keep the rehearsal journal and manifest in that checkout. Both the local fork and mainnet use chain ID 56.
+
+A local chain-56 rehearsal at BSC block 137,903,879 produced 10 manifest entries, 10 bytecode matches and 78 passing configuration checks after the pauser transactions.
 
 ## Tests
 
@@ -211,7 +203,7 @@ yarn test:bsc                      # fork tests against BSC
 npx hardhat test test/agentid/agentIdRegistry.ts
 ```
 
-**Where the fork sits.** The BSC fork tests reset the in-process network onto BSC. Without `BSC_FORK_BLOCK_NUMBER` they fork 20 blocks behind the head. The public RPC keeps about 10,000 blocks of state, so no archive node is needed. Pinning a block needs an archive RPC in `BSC_RPC_URL`.
+**Where the fork sits.** The BSC fork tests reset the in-process Hardhat network onto BSC. Without `BSC_FORK_BLOCK_NUMBER` they fork 20 blocks behind the head. Cash LP and Self Repay reuse a local deployment snapshot within each suite. Use a dedicated RPC if the public endpoint rate-limits the fork, and use an archive RPC when pinning an older block.
 
 **Why the first block is mined at 1 gwei.** BSC blocks carry `baseFeePerGas` 0. The in-process network runs as chain 8453, so Ignition, which special-cases chain 56, would price at 0. The helper therefore mines one block at 1 gwei first.
 

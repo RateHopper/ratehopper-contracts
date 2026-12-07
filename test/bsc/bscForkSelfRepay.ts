@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import axios from "axios";
 import { ethers, ignition } from "hardhat";
+import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
 import {
     BSC_AAVE_A_ETH_ADDRESS,
     BSC_AAVE_V3_ORACLE_ADDRESS,
@@ -13,9 +14,9 @@ import {
     BSC_USDT_ADDRESS,
 } from "../../contractAddresses.bsc";
 import { DebtProtocol } from "../../contractAddresses";
-import { deployRealSafe } from "../helpers/deployRealSafe";
 import {
     ERC20_ABI,
+    deployBscLpSafe,
     encodeMultiSend,
     execAsOwner,
     execViaWrapper,
@@ -64,7 +65,7 @@ async function paraswapBuyUsdtWithEth(usdtOut: bigint, userAddress: string) {
 describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", function () {
     this.timeout(600_000);
 
-    beforeEach(async function () {
+    before(async function () {
         await resetToBscFork();
     });
 
@@ -77,6 +78,7 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
         process.env.ADMIN_ADDRESS = admin.address;
         process.env.TIMELOCK_ADMIN = admin.address;
         process.env.PAUSER_ADDRESS = pauser.address;
+        process.env.TREASURY = admin.address;
         process.env.SAFE_OPERATOR_ADDRESS = operator.address;
         const { default: BscCoreModule } = await import("../../ignition/modules/bsc/1_BscCore");
         const deployed = await ignition.deploy(BscCoreModule);
@@ -86,7 +88,9 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
             await deployed.leveragedPosition.getAddress(),
         );
 
-        const safeAddress = await deployRealSafe(owner);
+        const { default: BscYieldManagerModule } = await import("../../ignition/modules/bsc/2_BscYieldManager");
+        const { safeYieldManager } = await ignition.deploy(BscYieldManagerModule);
+        const safeAddress = await deployBscLpSafe(owner, [await safeYieldManager.getAddress()]);
         await fundFrom(BSC_PANCAKE_ETH_USDT_100_POOL, BSC_ETH_ADDRESS, safeAddress, COLLATERAL);
 
         // The owner's borrow: supply ETH, borrow USDT at the chosen LTV,
@@ -101,6 +105,9 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
         const aave = new ethers.Interface(AAVE_POOL_ABI);
         const debtManagerAddress = await debtManager.getAddress();
         const wrapperAddress = await deployed.safeExecTransactionWrapper.getAddress();
+        const safe = await ethers.getContractAt("ISafe", safeAddress);
+        expect(await safe.isModuleEnabled(await safeYieldManager.getAddress())).to.be.true;
+        expect(await safe.isModuleEnabled(debtManagerAddress)).to.be.false;
         // One EIP-712-signed Safe transaction through the wrapper, batching the
         // whole borrow with MultiSendCallOnly — the shape the skill sends.
         await execViaWrapper(
@@ -136,6 +143,7 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
         const debtToken = new ethers.Contract(BSC_AAVE_VARIABLE_DEBT_USDT_ADDRESS, ERC20_ABI, ethers.provider);
         expect(await usdt.balanceOf(safeAddress)).to.equal(borrowAmount);
         expect(await debtToken.balanceOf(safeAddress)).to.be.gte(borrowAmount);
+        expect(await safe.isModuleEnabled(debtManagerAddress)).to.be.true;
 
         return {
             owner,
@@ -154,7 +162,8 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
     }
 
     it("lets the operator pay USDT from the Safe onto the loan, and nobody else", async function () {
-        const { operator, stranger, debtManager, safeAddress, borrowAmount, usdt, debtToken } = await deployAndBorrow();
+        const { operator, stranger, debtManager, safeAddress, borrowAmount, usdt, debtToken } =
+            await loadFixture(deployAndBorrow);
         const repay = borrowAmount / 10n;
 
         await expect(
@@ -176,7 +185,7 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
     });
 
     it("gives the operator no way to borrow or to sell the collateral", async function () {
-        const { operator, leveraged, safeAddress, debtToken } = await deployAndBorrow();
+        const { operator, leveraged, safeAddress, debtToken } = await loadFixture(deployAndBorrow);
 
         // No credit delegation: Aave refuses a borrow on the Safe's behalf.
         await expect(
@@ -210,7 +219,7 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
     });
 
     it("refuses a debt swap once the pauser has turned switching off", async function () {
-        const { operator, pauser, debtManager, safeAddress, debtToken } = await deployAndBorrow();
+        const { operator, pauser, debtManager, safeAddress, debtToken } = await loadFixture(deployAndBorrow);
         await debtManager.connect(pauser).setProtocolEnabledForSwitchFrom(DebtProtocol.AAVE_V3, false);
         await debtManager.connect(pauser).setProtocolEnabledForSwitchTo(DebtProtocol.AAVE_V3, false);
 
@@ -233,7 +242,7 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
     });
 
     it("lets the operator close the loan and bring the ETH back into the Safe once the Safe holds the USDT", async function () {
-        const { operator, debtManager, safeAddress, usdt, eth, aEth, debtToken } = await deployAndBorrow();
+        const { operator, debtManager, safeAddress, usdt, eth, aEth, debtToken } = await loadFixture(deployAndBorrow);
         // The LP came back with more USDT than the loan (fees + interest headroom).
         await fundFrom(BSC_PANCAKE_ETH_USDT_100_POOL, BSC_USDT_ADDRESS, safeAddress, ethers.parseUnits("5", 18));
 
@@ -258,7 +267,8 @@ describe("BSC fork: Self Repay on Aave V3 BNB (ETH collateral, USDT debt)", func
     });
 
     it("lets the owner close through LeveragedPosition: flash loan, Paraswap ETH sale, approval back to 0", async function () {
-        const { owner, leveraged, safeAddress, borrowAmount, usdt, eth, aEth, debtToken } = await deployAndBorrow();
+        const { owner, leveraged, safeAddress, borrowAmount, usdt, eth, aEth, debtToken } =
+            await loadFixture(deployAndBorrow);
         // The LP came back short: the Safe holds only part of the loan in USDT,
         // so the close must sell ETH for the rest. Move the Safe's USDT out to
         // model a full shortfall.

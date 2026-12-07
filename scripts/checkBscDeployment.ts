@@ -19,26 +19,35 @@ import {
     BSC_AGENT_ID_ADDRESS,
     BSC_AAVE_V3_DATA_PROVIDER_ADDRESS,
     BSC_AAVE_V3_POOL_ADDRESS,
+    BSC_CHAIN_ID,
     BSC_ETH_ADDRESS,
     BSC_LP_FEE_TIER,
+    BSC_LP_MIN_POSITION_LIQUIDITY,
+    BSC_LP_OPERATOR_ROLE_KEY,
     BSC_PANCAKE_SMART_ROUTER_ADDRESS,
     BSC_PANCAKE_V3_NPM_ADDRESS,
     BSC_PARASWAP_V6_ADDRESS,
     BSC_SAFE_OPERATOR_ADDRESS,
+    BSC_TWAP_CARDINALITY,
     BSC_TWAP_REF_ETH_USDT_POOL,
+    BSC_TWAP_WINDOW,
     BSC_UNISWAP_V3_FACTORY_ADDRESS,
     BSC_USDT_ADDRESS,
     BSC_WBNB_ADDRESS,
+    BSC_ZODIAC_MODULE_PROXY_FACTORY_ADDRESS,
+    BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS,
 } from "../contractAddresses.bsc";
-import { encodeUniV3PoolParam } from "../contractAddresses";
-import { envNumber, envString } from "../ignition/modules/deployHelpers";
+import { DebtProtocol, YieldProtocol, encodeUniV3PoolParam } from "../contractAddresses";
+import { envBigInt, envNumber, envString, makeRequireAddress } from "../ignition/modules/deployHelpers";
 
 const DEFAULT_ADMIN_ROLE = "0x" + "00".repeat(32);
 const CRITICAL_ROLE = hre.ethers.id("CRITICAL_ROLE");
 const PROPOSER_ROLE = hre.ethers.id("PROPOSER_ROLE");
 const EXECUTOR_ROLE = hre.ethers.id("EXECUTOR_ROLE");
-const AAVE_V3 = 0;
-const UNISWAP_V3 = 0;
+const CANCELLER_ROLE = hre.ethers.id("CANCELLER_ROLE");
+const AAVE_V3 = DebtProtocol.AAVE_V3;
+const UNISWAP_V3 = YieldProtocol.UNISWAP_V3;
+const requireAddress = makeRequireAddress("checkBscDeployment");
 
 type Row = { contract: string; check: string; expected: string; actual: string; ok: boolean };
 const rows: Row[] = [];
@@ -57,42 +66,57 @@ function expectEq(contract: string, check: string, actual: unknown, expected: un
 
 function requireEnvAddress(...names: string[]): string {
     const value = envString(...names);
-    if (!hre.ethers.isAddress(value)) throw new Error(`${names.join(" / ")} must be set to an address`);
+    requireAddress(names.join(" / "), value);
     return value;
 }
 
 async function main() {
     const chainId = Number((await hre.ethers.provider.getNetwork()).chainId);
-    if (chainId !== 56) throw new Error(`Expected chain 56, connected to ${chainId}`);
+    if (chainId !== BSC_CHAIN_ID) throw new Error(`Expected chain ${BSC_CHAIN_ID}, connected to ${chainId}`);
 
     const manifestPath = envString("MANIFEST") || path.join(__dirname, "..", "deployments", "bsc.json");
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (manifest.chainId !== undefined && Number(manifest.chainId) !== chainId) {
+        throw new Error(`Manifest chainId ${manifest.chainId} does not match provider chain ${chainId}`);
+    }
     const contracts: Record<string, string> = manifest.contracts ?? manifest;
     const addressOf = (key: string) => {
         const address = contracts[key];
-        if (!address) throw new Error(`${key} missing from ${manifestPath}`);
+        requireAddress(`${key} in ${manifestPath}`, address);
         return address;
     };
 
     const admin = requireEnvAddress("ADMIN_ADDRESS");
+    const registryAdmin = requireEnvAddress("REGISTRY_INITIAL_ADMIN", "ADMIN_ADDRESS");
     const pauser = requireEnvAddress("PAUSER_ADDRESS");
+    const yieldAdmin = requireEnvAddress("SYM_INITIAL_ADMIN", "INITIAL_ADMIN", "ADMIN_ADDRESS");
+    const yieldPauser = requireEnvAddress("SYM_PAUSER", "PAUSER_ADDRESS");
     const treasury = requireEnvAddress("SYM_TREASURY", "TREASURY");
     const timelockAdmin = envString("TIMELOCK_ADMIN") || admin;
     const operator = envString("SAFE_OPERATOR_ADDRESS") || BSC_SAFE_OPERATOR_ADDRESS;
     const timelockDelay = envNumber(172_800, "TIMELOCK_DELAY");
     const deployer = envString("DEPLOYER_ADDRESS");
+    if (deployer) requireAddress("DEPLOYER_ADDRESS", deployer);
 
     const at = (name: string, key: string) => hre.ethers.getContractAt(name, addressOf(key));
     const timelockAddress = addressOf("TimelockControllerModule#TimelockController");
     const registryAddress = addressOf("BscRegistry#ProtocolRegistry");
     const aaveHandlerAddress = addressOf("BscCore#AaveV3DebtHandler");
     const lpHandlerAddress = addressOf("BscYieldManager#UniV3YieldHandler");
+    const wrapperAddress = addressOf("BscCore#SafeExecTransactionWrapper");
+    expectEq(
+        "SafeExecTransactionWrapper",
+        "has bytecode",
+        (await hre.ethers.provider.getCode(wrapperAddress)) !== "0x",
+        true,
+    );
 
     // ── TimelockController ──────────────────────────────────────────────
     const timelock = await at("TimelockController", "TimelockControllerModule#TimelockController");
     expectEq("Timelock", "getMinDelay", await timelock.getMinDelay(), timelockDelay);
     expectEq("Timelock", "proposer = TIMELOCK_ADMIN", await timelock.hasRole(PROPOSER_ROLE, timelockAdmin), true);
     expectEq("Timelock", "executor = TIMELOCK_ADMIN", await timelock.hasRole(EXECUTOR_ROLE, timelockAdmin), true);
+    expectEq("Timelock", "canceller = TIMELOCK_ADMIN", await timelock.hasRole(CANCELLER_ROLE, timelockAdmin), true);
     expectEq(
         "Timelock",
         "admin role held by itself",
@@ -119,8 +143,8 @@ async function main() {
     expectEq("ProtocolRegistry", "whitelisted USDT", await registry.whitelistedTokens(BSC_USDT_ADDRESS), true);
     expectEq(
         "ProtocolRegistry",
-        "DEFAULT_ADMIN_ROLE = ADMIN_ADDRESS",
-        await registry.hasRole(DEFAULT_ADMIN_ROLE, admin),
+        "DEFAULT_ADMIN_ROLE = registry admin",
+        await registry.hasRole(DEFAULT_ADMIN_ROLE, registryAdmin),
         true,
     );
     expectEq(
@@ -201,14 +225,14 @@ async function main() {
     expectEq("SafeYieldManager", "WETH = WBNB", await manager.WETH(), BSC_WBNB_ADDRESS);
     expectEq("SafeYieldManager", "timelock", await manager.timelock(), timelockAddress);
     expectEq("SafeYieldManager", "treasury", await manager.treasury(), treasury);
-    expectEq("SafeYieldManager", "pauser", await manager.pauser(), pauser);
+    expectEq("SafeYieldManager", "pauser", await manager.pauser(), yieldPauser);
     expectEq("SafeYieldManager", "performanceFeeBps", await manager.performanceFeeBps(), 0);
     expectEq("SafeYieldManager", "feeCollectBps", await manager.feeCollectBps(), 0);
     expectEq("SafeYieldManager", "MAX_FEE_BPS", await manager.MAX_FEE_BPS(), 2000);
     expectEq(
         "SafeYieldManager",
-        "DEFAULT_ADMIN_ROLE = ADMIN_ADDRESS",
-        await manager.hasRole(DEFAULT_ADMIN_ROLE, admin),
+        "DEFAULT_ADMIN_ROLE = yield admin",
+        await manager.hasRole(DEFAULT_ADMIN_ROLE, yieldAdmin),
         true,
     );
     expectEq(
@@ -244,13 +268,37 @@ async function main() {
         true,
     );
     expectEq("SafeYieldManager", "minPoolLiquidity (twin: must be 0)", await manager.minPoolLiquidity(UNISWAP_V3), 0);
+    expectEq(
+        "SafeYieldManager",
+        "minPositionLiquidity",
+        await manager.minPositionLiquidity(UNISWAP_V3),
+        envBigInt(BSC_LP_MIN_POSITION_LIQUIDITY, "SYM_UNIV3_MIN_POSITION_LIQUIDITY"),
+    );
     const twap = await manager.twapConfigOf(BSC_ETH_ADDRESS);
     expectEq("SafeYieldManager", "TWAP reference for ETH", twap.pool, BSC_TWAP_REF_ETH_USDT_POOL);
+    expectEq("SafeYieldManager", "TWAP window", twap.window, envNumber(BSC_TWAP_WINDOW, "SYM_TWAP_WINDOW"));
+    expectEq("SafeYieldManager", "TWAP minCardinality", twap.minCardinality, BSC_TWAP_CARDINALITY);
     expectEq("SafeYieldManager", "not paused", await manager.paused(), false);
 
     // ── AgentIdRegistry ─────────────────────────────────────────────────
     const agentIdRegistry = await at("AgentIdRegistry", "BscAgentIdRegistry#AgentIdRegistry");
     expectEq("AgentIdRegistry", "AGENT_ID", await agentIdRegistry.AGENT_ID(), BSC_AGENT_ID_ADDRESS);
+
+    const setup = await at("LpModuleSetup", "BscLpModuleSetup#LpModuleSetup");
+    expectEq(
+        "LpModuleSetup",
+        "MODULE_PROXY_FACTORY",
+        await setup.MODULE_PROXY_FACTORY(),
+        BSC_ZODIAC_MODULE_PROXY_FACTORY_ADDRESS,
+    );
+    expectEq(
+        "LpModuleSetup",
+        "ROLES_MASTERCOPY",
+        await setup.ROLES_MASTERCOPY(),
+        BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS,
+    );
+    expectEq("LpModuleSetup", "OPERATOR", await setup.OPERATOR(), operator);
+    expectEq("LpModuleSetup", "LP_OPERATOR_ROLE_KEY", await setup.LP_OPERATOR_ROLE_KEY(), BSC_LP_OPERATOR_ROLE_KEY);
 
     // ── Report ──────────────────────────────────────────────────────────
     console.log(`\nBSC deployment check (${manifestPath})\n`);

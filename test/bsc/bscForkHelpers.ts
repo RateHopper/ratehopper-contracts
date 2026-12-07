@@ -1,6 +1,7 @@
-import { ethers, network } from "hardhat";
+import { ethers, ignition, network } from "hardhat";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { BSC_PANCAKE_ETH_USDT_100_POOL } from "../../contractAddresses.bsc";
+import { deployRealSafe } from "../helpers/deployRealSafe";
 
 export const BSC_RPC_URL = process.env.BSC_RPC_URL || "https://bsc-rpc.publicnode.com";
 
@@ -21,6 +22,7 @@ export const PANCAKE_POOL_ABI = [
 /// needs an archive RPC; without one the fork sits a few blocks behind the
 /// head, which the public node still serves (it keeps ~10k blocks of state).
 export async function resetToBscFork(): Promise<void> {
+    if (network.name !== "hardhat") throw new Error("BSC fork tests require the local Hardhat network");
     // Same estimate buffer the bsc network applies (see hardhat.config.ts).
     process.env.ESTIMATE_GAS_BUFFER = "1";
     let blockNumber = process.env.BSC_FORK_BLOCK_NUMBER ? Number(process.env.BSC_FORK_BLOCK_NUMBER) : undefined;
@@ -39,6 +41,16 @@ export async function resetToBscFork(): Promise<void> {
     // is unaffected: Ignition special-cases chain 56.
     await network.provider.send("hardhat_setNextBlockBaseFeePerGas", ["0x3B9ACA00"]);
     await network.provider.send("evm_mine");
+}
+
+/// Mirrors the backend's Safe.setup delegatecall into the LP provisioning helper.
+export async function deployBscLpSafe(owner: HardhatEthersSigner, modules: string[]): Promise<string> {
+    const { default: helperModule } = await import("../../ignition/modules/bsc/4_BscLpModuleSetup");
+    const { lpModuleSetup } = await ignition.deploy(helperModule);
+    return deployRealSafe(owner, {
+        target: await lpModuleSetup.getAddress(),
+        data: lpModuleSetup.interface.encodeFunctionData("setup", [modules, 1]),
+    });
 }
 
 /// Puts the in-process network back on the Base fork configured in

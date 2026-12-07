@@ -12,6 +12,11 @@ const contracts = {
     RatehopperUniV3Positions: "legacy",
 };
 
+if (process.env.CHAIN_ID === "56") {
+    contracts.AgentIdRegistry = "agentid";
+    contracts.LpModuleSetup = "safe";
+}
+
 const rootDir = path.join(__dirname, "..");
 const abisDir = path.join(rootDir, "abis");
 

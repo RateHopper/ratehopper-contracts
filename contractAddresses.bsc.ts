@@ -26,6 +26,7 @@ export const BSC_PANCAKE_V3_QUOTER_V2_ADDRESS = "0xB048Bbc1Ee6b733FFfCFb9e9CeF73
 // The LP venue: PancakeSwap V3 ETH/USDT 0.01 % (token0 ETH, token1 USDT).
 export const BSC_LP_FEE_TIER = 100;
 export const BSC_LP_TICK_SPACING = 1;
+export const BSC_LP_MIN_POSITION_LIQUIDITY = 1_000_000_000n;
 export const BSC_PANCAKE_ETH_USDT_100_POOL = "0x9F599F3D64a9D99eA21e68127Bb6CE99f893DA61";
 // The Uniswap V3 pool at the same (ETH, USDT, 100) key. The yield handler is
 // deployed with the Uniswap factory ("twin factory"), so its existence /
@@ -59,13 +60,15 @@ export const BSC_PARASWAP_V6_ADDRESS = "0x6a000f20005980200259b80c51020030400010
 export const BSC_USDC_ADDRESS = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"; // Binance-Peg USDC, 18 dp
 export const BSC_FLASH_POOL_USDT_USDC_100 = "0x2C3c320D49019D4f9A92352e947c7e5AcFE47D68";
 
-// Safe 1.4.1 and Zodiac at their canonical addresses (same as Base).
+// Safe 1.4.1 and Zodiac at their canonical BSC addresses.
 export const BSC_SAFE_PROXY_FACTORY_ADDRESS = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67";
 export const BSC_SAFE_L2_SINGLETON_ADDRESS = "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762";
 export const BSC_SAFE_FALLBACK_HANDLER_ADDRESS = "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99";
 export const BSC_SAFE_MULTISEND_CALL_ONLY_ADDRESS = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2";
-export const BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS = "0x9646fDAD06d3e24444381f44362a3B0eB343D337";
+// Roles 2.1.1, the patched mastercopy listed in Zodiac's chain-56 deployments.
+export const BSC_ZODIAC_ROLES_V2_MASTERCOPY_ADDRESS = "0xF2964CE6161ce0e75964Fe7927cE114cb0B283D5";
 export const BSC_ZODIAC_MODULE_PROXY_FACTORY_ADDRESS = "0x000000000000aDdB49795b0f9bA5BC298cDda236";
+export const BSC_LP_OPERATOR_ROLE_KEY = "0xd4e44a3e2e27b9c744dd9638b4c144026f626f7fcd19d2358f2981329fb573d0"; // keccak256("LP_OPERATOR")
 
 // SPACE ID "Agent ID" (ERC-721, symbol AI, non-transferable, one per user).
 // The hackathon's own check is balanceOf(address) > 0.

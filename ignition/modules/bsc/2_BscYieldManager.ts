@@ -4,6 +4,7 @@ import BscRegistryModule from "./0_BscRegistry";
 import {
     BSC_ETH_ADDRESS,
     BSC_LP_FEE_TIER,
+    BSC_LP_MIN_POSITION_LIQUIDITY,
     BSC_PANCAKE_SMART_ROUTER_ADDRESS,
     BSC_PANCAKE_V3_NPM_ADDRESS,
     BSC_TWAP_CARDINALITY,
@@ -81,7 +82,7 @@ export default buildModule("BscYieldManager", (m) => {
     const maxFeeBps = m.getParameter<number>("maxFeeBps", envNumber(2000, "SYM_MAX_FEE_BPS"));
     const minPositionLiquidity = m.getParameter<bigint>(
         "uniV3MinPositionLiquidity",
-        envBigInt(1_000_000_000n, "SYM_UNIV3_MIN_POSITION_LIQUIDITY"),
+        envBigInt(BSC_LP_MIN_POSITION_LIQUIDITY, "SYM_UNIV3_MIN_POSITION_LIQUIDITY"),
     );
     const twapWindow = envNumber(BSC_TWAP_WINDOW, "SYM_TWAP_WINDOW");
 
