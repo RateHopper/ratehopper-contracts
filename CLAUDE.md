@@ -20,7 +20,7 @@ RateHopper Contracts is a DeFi smart contract system enabling automated debt pos
 - **LeveragedPosition.sol**: Creates leveraged positions across protocols
 - **ProtocolRegistry.sol**: Central registry for token mappings, operator, and protocol configs
 - **Types.sol**: Shared type definitions (`DebtProtocol` enum, `YIELD_PROTOCOL_*` uint8 id constants)
-- **SignalRootRegistry.sol** (`contracts/signals/`): append-only record of signal-ledger Merkle roots, consecutive batch ids, committer set by the owner; no funds, pause or upgrade
+- **SignalRootRegistry.sol** (`contracts/signals/`): append-only record of signal-ledger Merkle roots, consecutive batch ids, each root committed once, committer set by the owner (ownership cannot be renounced); proofs show inclusion, not completeness; no funds, pause or upgrade
 - **RatehopperUniV3Positions.sol**: Legacy standalone yield module, deployed and serving existing positions; superseded by SafeYieldManager for new positions (coexistence — do not modify)
 
 ### Protocol Handlers (`contracts/debt/handlers/`)

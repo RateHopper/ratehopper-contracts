@@ -63,7 +63,7 @@ describe("SignalRootRegistry", function () {
         await expect(registry.batchOf(1)).to.be.revertedWithCustomError(registry, "UnknownBatch").withArgs(1);
     });
 
-    it("commits the next batch and records when", async function () {
+    it("P1-02 commits the next batch, stores root and block time, and emits matching values", async function () {
         const { registry, committer, signalTime } = await loadFixture(deployFixture);
 
         const committedAt = BigInt(await time.latest()) + 1n;
@@ -74,9 +74,10 @@ describe("SignalRootRegistry", function () {
 
         expect(await registry.lastBatchId()).to.equal(1n);
         expect(await registry.batchOf(1)).to.deep.equal([ROOT, 5n, signalTime, committedAt]);
+        expect(await registry.batchIdOf(ROOT)).to.equal(1n);
     });
 
-    it("rejects a commit from anyone but the committer", async function () {
+    it("P1-01 rejects a commit from anyone but the committer", async function () {
         const { registry, owner, stranger, signalTime } = await loadFixture(deployFixture);
         for (const caller of [owner, stranger]) {
             await expect(registry.connect(caller).commitRoot(1, ROOT, 5, signalTime)).to.be.revertedWithCustomError(
@@ -86,7 +87,7 @@ describe("SignalRootRegistry", function () {
         }
     });
 
-    it("requires consecutive batch ids, so no batch can be skipped or rewritten", async function () {
+    it("requires consecutive batch ids, so a committed batch cannot be replaced or hidden", async function () {
         const { registry, committer, signalTime } = await loadFixture(deployFixture);
         await expect(registry.connect(committer).commitRoot(2, ROOT, 5, signalTime))
             .to.be.revertedWithCustomError(registry, "UnexpectedBatchId")
@@ -102,7 +103,7 @@ describe("SignalRootRegistry", function () {
         expect(await registry.lastBatchId()).to.equal(2n);
     });
 
-    it("rejects an empty root, an empty batch and a signal time in the future", async function () {
+    it("P1-03 rejects an empty root, an empty batch and a signal time in the future", async function () {
         const { registry, committer, signalTime } = await loadFixture(deployFixture);
         await expect(
             registry.connect(committer).commitRoot(1, ethers.ZeroHash, 5, signalTime),
@@ -144,7 +145,7 @@ describe("SignalRootRegistry", function () {
             .withArgs(1);
     });
 
-    it("lets only the owner replace the committer", async function () {
+    it("P1-04 lets only the owner replace the committer", async function () {
         const { registry, owner, committer, stranger, newCommitter, signalTime } = await loadFixture(deployFixture);
 
         await expect(registry.connect(stranger).setCommitter(stranger.address))
@@ -166,11 +167,55 @@ describe("SignalRootRegistry", function () {
         await registry.connect(newCommitter).commitRoot(1, ROOT, 5, signalTime);
     });
 
+    it("P1-03 rejects a root that was already committed, with the batch that holds it", async function () {
+        const { registry, committer, signalTime } = await loadFixture(deployFixture);
+        await registry.connect(committer).commitRoot(1, ROOT, 5, signalTime);
+        await expect(registry.connect(committer).commitRoot(2, ROOT, 5, signalTime))
+            .to.be.revertedWithCustomError(registry, "DuplicateRoot")
+            .withArgs(ROOT, 1);
+        expect(await registry.lastBatchId()).to.equal(1n);
+        expect(await registry.batchIdOf(SINGLE_LEAF_ROOT)).to.equal(0n);
+    });
+
     it("transfers ownership in two steps", async function () {
         const { registry, owner, stranger } = await loadFixture(deployFixture);
         await registry.connect(owner).transferOwnership(stranger.address);
         expect(await registry.owner()).to.equal(owner.address);
         await registry.connect(stranger).acceptOwnership();
         expect(await registry.owner()).to.equal(stranger.address);
+    });
+
+    it("P1-04 key rotation: after an ownership transfer only the new owner can rotate the committer", async function () {
+        const { registry, owner, committer, stranger, newCommitter, signalTime } = await loadFixture(deployFixture);
+        await registry.connect(owner).transferOwnership(stranger.address);
+        await registry.connect(stranger).acceptOwnership();
+
+        await expect(registry.connect(owner).setCommitter(owner.address))
+            .to.be.revertedWithCustomError(registry, "OwnableUnauthorizedAccount")
+            .withArgs(owner.address);
+        await registry.connect(stranger).setCommitter(newCommitter.address);
+
+        await expect(registry.connect(committer).commitRoot(1, ROOT, 5, signalTime)).to.be.revertedWithCustomError(
+            registry,
+            "NotCommitter",
+        );
+        await expect(registry.connect(newCommitter).commitRoot(1, ROOT, 5, signalTime)).to.emit(
+            registry,
+            "RootCommitted",
+        );
+    });
+
+    it("cannot renounce ownership, so the committer stays replaceable", async function () {
+        const { registry, owner, stranger, newCommitter } = await loadFixture(deployFixture);
+        await expect(registry.connect(stranger).renounceOwnership())
+            .to.be.revertedWithCustomError(registry, "OwnableUnauthorizedAccount")
+            .withArgs(stranger.address);
+        await expect(registry.connect(owner).renounceOwnership()).to.be.revertedWithCustomError(
+            registry,
+            "RenounceOwnershipDisabled",
+        );
+        expect(await registry.owner()).to.equal(owner.address);
+        await registry.connect(owner).setCommitter(newCommitter.address);
+        expect(await registry.committer()).to.equal(newCommitter.address);
     });
 });
