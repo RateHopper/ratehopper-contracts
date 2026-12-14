@@ -23,6 +23,7 @@ node_modules
 ignition/deployments/chain-*
 ignition/deployments/local-operator-v1/
 ignition/deployments/yield-v2/
+ignition/deployments/signal-root-registry/
 
 # Local deployment records (keep the stable Base manifest reviewable)
 /deployments/*

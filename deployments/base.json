@@ -17,6 +17,7 @@
     "DeployYieldManager#UniV4YieldHandler": "0xB537036035d6A07F79753E61a6E945b5d5C4E827",
     "DeployYieldManager#SafeYieldManager": "0xA1de862Ab2d05Ce1E6d73689545B5C56c2b7C8bB",
     "DeployYieldManager#ChainlinkSsrRateProvider": "0x8f1725ABE02afBbf62d3A573e5b7b36AAfE68A22",
-    "DeployYieldManager#SkySavingsYieldHandler": "0x40a4Ebb4dB06b9213e28FFdEd4028D1Cca145633"
+    "DeployYieldManager#SkySavingsYieldHandler": "0x40a4Ebb4dB06b9213e28FFdEd4028D1Cca145633",
+    "DeploySignalRootRegistry#SignalRootRegistry": "0xfb542a9970355b27DfDa56B1e707F20198478310"
   }
 }

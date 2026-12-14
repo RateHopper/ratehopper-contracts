@@ -8,9 +8,11 @@ require("hardhat-tracer");
 require("@openzeppelin/hardhat-upgrades");
 
 const baseUrl = process.env.BASE_RPC_URL || "https://mainnet.base.org";
-const baseForkBlockNumber = process.env.BASE_FORK_BLOCK_NUMBER
-    ? Number(process.env.BASE_FORK_BLOCK_NUMBER)
-    : undefined;
+const baseForkBlockNumber = process.env.BASE_FORK_BLOCK_NUMBER ? Number(process.env.BASE_FORK_BLOCK_NUMBER) : undefined;
+
+// HARDHAT_NO_FORK=true runs the in-process network without forking Base, so suites
+// that deploy everything they touch (test/signals) need no RPC at all.
+const forkBase = process.env.HARDHAT_NO_FORK !== "true";
 
 // Only configure signing accounts when a deployer key is present. Hardhat rejects
 // `[undefined]`, which breaks `compile`/`coverage` in CI where no key is set.
@@ -82,10 +84,14 @@ const config: HardhatUserConfig = {
                     },
                 },
             },
-            forking: {
-                url: baseUrl,
-                ...(baseForkBlockNumber !== undefined ? { blockNumber: baseForkBlockNumber } : {}),
-            },
+            ...(forkBase
+                ? {
+                      forking: {
+                          url: baseUrl,
+                          ...(baseForkBlockNumber !== undefined ? { blockNumber: baseForkBlockNumber } : {}),
+                      },
+                  }
+                : {}),
         },
     },
 };
