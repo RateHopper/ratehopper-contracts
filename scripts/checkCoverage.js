@@ -5,9 +5,9 @@
 // Istanbul format: per-file `b` maps a branchId to an array of per-outcome hit
 // counts). Run AFTER a coverage run that exercises the gated contracts.
 //
-// Scope: RatehopperUniV3Positions.sol (legacy) and the SafeYieldManager
-// stack. The debt-swap contracts and protocol handlers depend on Base-fork
-// suites that are not yet fully covered; add their paths to GATED once their
+// Scope: RatehopperUniV3Positions.sol (legacy), the SafeYieldManager
+// stack and SignalRootRegistry. The debt-swap contracts and protocol
+// handlers depend on Base-fork suites that are not yet fully covered; add their paths to GATED once their
 // coverage is brought up.
 
 const fs = require("fs");
@@ -31,6 +31,7 @@ const GATED = [
     "contracts/yield/handlers/BaseSavingsHandler.sol",
     "contracts/yield/handlers/SkySavingsYieldHandler.sol",
     "contracts/yield/savings/ChainlinkSsrRateProvider.sol",
+    "contracts/signals/SignalRootRegistry.sol",
 ];
 
 const BRANCHLESS = new Set([
