@@ -30,6 +30,9 @@ const PROOFS = [
         "0xf51409d508da87607106fd0332e68fcca70a20f89284082ae688f6a17a5c813d",
     ],
 ];
+// ERC-8021 Builder Code suffix the operator signing gateway appends to every call it signs:
+// ASCII "bc_0sssnv5o", its length (0x0b), schema id 0x00, then the 16-byte marker.
+const BUILDER_CODE_SUFFIX = "62635f307373736e76356f0b0080218021802180218021802180218021";
 const SINGLE_LEAF_ROOT = "0xd33ede4575bbbacfe23bb609d0aad431d1488a6fae421b0d2c8c1216a61569b1";
 
 describe("SignalRootRegistry", function () {
@@ -75,6 +78,49 @@ describe("SignalRootRegistry", function () {
         expect(await registry.lastBatchId()).to.equal(1n);
         expect(await registry.batchOf(1)).to.deep.equal([ROOT, 5n, signalTime, committedAt]);
         expect(await registry.batchIdOf(ROOT)).to.equal(1n);
+    });
+
+    it("accepts a commit with the gateway Builder Code suffix after the arguments and stores the same batch", async function () {
+        const { registry, committer, signalTime } = await loadFixture(deployFixture);
+        const data =
+            registry.interface.encodeFunctionData("commitRoot", [1, ROOT, 5, signalTime]) + BUILDER_CODE_SUFFIX;
+
+        const committedAt = BigInt(await time.latest()) + 1n;
+        await time.setNextBlockTimestamp(committedAt);
+        await expect(committer.sendTransaction({ to: await registry.getAddress(), data }))
+            .to.emit(registry, "RootCommitted")
+            .withArgs(1, ROOT, 5, signalTime, committedAt);
+
+        expect(await registry.lastBatchId()).to.equal(1n);
+        expect(await registry.batchOf(1)).to.deep.equal([ROOT, 5n, signalTime, committedAt]);
+        expect(await registry.batchIdOf(ROOT)).to.equal(1n);
+        expect(await registry.verify(1, HASHES[0], PROOFS[0])).to.equal(true);
+    });
+
+    it("applies every commit rule to a suffixed call", async function () {
+        const { registry, committer, stranger, signalTime } = await loadFixture(deployFixture);
+        const to = await registry.getAddress();
+        const suffixed = (batchId: number, root: string, count: number) =>
+            registry.interface.encodeFunctionData("commitRoot", [batchId, root, count, signalTime]) +
+            BUILDER_CODE_SUFFIX;
+
+        await expect(stranger.sendTransaction({ to, data: suffixed(1, ROOT, 5) })).to.be.revertedWithCustomError(
+            registry,
+            "NotCommitter",
+        );
+        await expect(committer.sendTransaction({ to, data: suffixed(2, ROOT, 5) }))
+            .to.be.revertedWithCustomError(registry, "UnexpectedBatchId")
+            .withArgs(1, 2);
+        await expect(committer.sendTransaction({ to, data: suffixed(1, ROOT, 0) })).to.be.revertedWithCustomError(
+            registry,
+            "EmptyBatch",
+        );
+
+        await committer.sendTransaction({ to, data: suffixed(1, ROOT, 5) });
+        await expect(committer.sendTransaction({ to, data: suffixed(2, ROOT, 5) }))
+            .to.be.revertedWithCustomError(registry, "DuplicateRoot")
+            .withArgs(ROOT, 1);
+        expect(await registry.lastBatchId()).to.equal(1n);
     });
 
     it("P1-01 rejects a commit from anyone but the committer", async function () {

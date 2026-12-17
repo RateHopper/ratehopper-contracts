@@ -189,6 +189,7 @@ PAUSER_ADDRESS=0x...          # Address that can pause contracts
 DEPLOYER_PRIVATE_KEY=...      # Private key for deployment
 EXPLORER_KEY=...              # Block explorer API key for verification
 BASE_FORK_BLOCK_NUMBER=49470000 # Optional deterministic fork block for CI
+HARDHAT_NO_FORK=true # Optional: run the in-process network without forking Base
 
 # Yield deploy config (deploy:2_yield_manager)
 # Resolution order: SYM_* module override → shared unprefixed name → legacy
@@ -289,6 +290,14 @@ Run tests with:
 yarn test
 ```
 
+The `SignalRootRegistry` suite and its post-deploy check deploy everything they touch, so they run without a fork or an RPC:
+
+```bash
+yarn test:signals
+```
+
+`HARDHAT_NO_FORK=true` turns the Base fork off for any other suite that needs no chain state.
+
 ## Deployment
 
 The contracts use [Hardhat Ignition](https://hardhat.org/ignition) for declarative deployments. Make sure you complete the sections Environment Variables and Setup and Development and make sure all tests pass before deploying.
@@ -307,7 +316,7 @@ The core contracts are defined in a single module at `ignition/modules/1_DeployC
 
 ### Export ABIs
 
-ABI files for the five core integration contracts are exported to `abis/` from Hardhat artifacts:
+ABI files for the integration contracts are exported to `abis/` from Hardhat artifacts:
 
 ```bash
 yarn abis
@@ -320,6 +329,9 @@ This compiles the contracts and writes:
 - `abis/SafeDebtManager.json`
 - `abis/SafeExecTransactionWrapper.json`
 - `abis/SafeYieldManager.json`
+- `abis/SkySavingsYieldHandler.json`
+- `abis/ChainlinkSsrRateProvider.json`
+- `abis/SignalRootRegistry.json`
 
 The deploy scripts below run the ABI exporter automatically after a successful deployment.
 
@@ -387,6 +399,29 @@ yarn deploy:2_yield_manager
 - Wiping does not edit `deployed_addresses.json`; the deploy overwrites each key as its contract lands. If the deploy fails partway, that file mixes old and new addresses until a re-run completes. `deployments/base.json` is only synced after a successful deploy.
 - A new `--deployment-id` instead would deploy a second `TimelockController` unless `SYM_TIMELOCK` names the live one, and its journal holds only the yield contracts (see Deployment Output for how the manifest is merged).
 - Rehearse first against a local fork: `npx hardhat node`, copy the journal to a scratch id, run `IGNITION_DEPLOYMENT_ID=<scratch> CONFIRM=true yarn wipe:yield-stack`, then `npx hardhat ignition deploy ignition/modules/2_DeployYieldManager.ts --network localhost --deployment-id <scratch>`. Check that no new timelock was deployed, then delete the scratch directory.
+
+### Deploy SignalRootRegistry
+
+Deploys `SignalRootRegistry`, the append-only record of signal-ledger batch roots. It holds no funds and is not a Safe module.
+
+```bash
+SIGNAL_ROOT_REGISTRY_OWNER=<owner Safe> SIGNAL_ROOT_REGISTRY_COMMITTER=<committer> yarn deploy:3_signal_root_registry
+```
+
+- `SIGNAL_ROOT_REGISTRY_OWNER` is the Safe that may replace the committer. `SIGNAL_ROOT_REGISTRY_COMMITTER` is the address that sends `commitRoot`: the operator signing-gateway address.
+- The deploy runs under its own Ignition journal, `signal-root-registry`, so it does not touch the `chain-8453` journal. Its address is merged into `deployments/base.json` as `DeploySignalRootRegistry#SignalRootRegistry`, and `abis/SignalRootRegistry.json` is refreshed. Commit both: the operator-key-signing release check reads them.
+- The committer can commit from the first block. The operator signing gateway refuses `commitRoot` until its policy lists the registry address, so run the checks below before that policy change.
+
+After the deploy, with the same two variables set, run the read-only check:
+
+```bash
+SIGNAL_ROOT_REGISTRY_OWNER=<owner Safe> SIGNAL_ROOT_REGISTRY_COMMITTER=<committer> yarn check:signal-root-registry
+CHECK_MODE=code-only CONTRACTS=SignalRootRegistry yarn check:bytecode
+```
+
+The first command sends no transaction. It fails unless `owner()` and `committer()` are the reviewed addresses, no ownership transfer is pending, `lastBatchId()` is 0 (set `EXPECTED_LAST_BATCH_ID` for a later check) and the owner is a contract. The second compares the code on chain with this checkout's build.
+
+The gateway appends a Builder Code suffix to the calldata it signs. `test/signals/signalRootRegistry.ts` covers a suffixed `commitRoot`.
 
 ### Deployment Output
 

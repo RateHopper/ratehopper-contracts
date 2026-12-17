@@ -10,6 +10,7 @@ const contracts = {
     SkySavingsYieldHandler: "yield/handlers",
     ChainlinkSsrRateProvider: "yield/savings",
     RatehopperUniV3Positions: "legacy",
+    SignalRootRegistry: "signals",
 };
 
 const rootDir = path.join(__dirname, "..");
