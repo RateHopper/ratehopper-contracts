@@ -28,6 +28,7 @@ const ETHERSCAN_V2_API = "https://api.etherscan.io/v2/api";
 const CHAIN_CONFIG: Record<number, { chainid: number; browserURL: string }> = {
     8453: { chainid: 8453, browserURL: "https://basescan.org" },
     84532: { chainid: 84532, browserURL: "https://sepolia.basescan.org" },
+    56: { chainid: 56, browserURL: "https://bscscan.com" },
 };
 
 /**

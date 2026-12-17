@@ -38,7 +38,7 @@ function buildManifest({ chainId, network, contracts, existing, merge }) {
 
 function main() {
     const chainId = process.env.CHAIN_ID || "8453";
-    const networkNames = { 8453: "base", 84532: "base-sepolia" };
+    const networkNames = { 8453: "base", 84532: "base-sepolia", 56: "bsc" };
     const network = networkNames[chainId] || `chain-${chainId}`;
     const root = path.resolve(__dirname, "..");
     const defaultId = `chain-${chainId}`;
